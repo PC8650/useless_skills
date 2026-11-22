@@ -1,153 +1,84 @@
-# CodeGraph 参数速查（结果规模控制）
+# CodeGraph 参数速查
 
-> 适用场景：需要查阅 CodeGraph 的**具体参数、默认值、收窄手段效力排序**时。
->
-> **规则清单（A~H）见 `references/usage-guide.md` §2**——本文档提供**参数、默认值、实测数据**与**参数级约束（MUST）**；**流程级规则**（如何分解查询、如何回退）不在此重复。
->
-> **读取决策（按需，不必全读）**：
->
-> | 你的问题 | 读哪个文件 |
-> | :--- | :--- |
-> | 这个参数叫什么、默认值多少、怎么收窄 | **本文件**（`params-quickref.md`） |
-> | 结果为空 / 漏报 / 体积暴涨 / 参数不生效 | `pitfalls.md`（P1–P12 陷阱） |
-> | 要精确实测数字 / 版本升级后复测 | `measurements.md`（完整矩阵 + 复测清单） |
->
-> 配套文档：**陷阱见 `references/pitfalls.md`**（本文档参数表中的 ⚠P# 即指向该文件的陷阱编号）；**完整实测矩阵见 `references/measurements.md`**。
->
-> **硬性要求（MUST）**：本文档参数表中凡带 ⚠P# 标记的参数，**使用前 MUST 先读 `pitfalls.md` 对应条目**——这些参数存在静默失败、语义偏差或体积失控行为，仅按本文档默认值使用会得到错误结论。
->
-> 参数与默认值以本机实测为准（参照版本 1.6.x）；CodeGraph 迭代较快，**执行前建议用 `codegraph <command> --help` 核对当前版本的实际参数**。
->
-> **版本兼容兜底**：若当前版本与参照版本主次版本不同，**MUST** 先按本文档 §5「跨版本兼容性兜底」重新校验，不得直接套用本文档数值。
+> 适用于 CLI 1.6.4 与 `codegraph_explore` MCP schema。详细工作流程见 `usage-guide.md`；已知参数陷阱见 `pitfalls.md`；项目相关行为边界见 `measurements.md`。
 
----
+## 0. 查询收窄顺序
 
-## 0. 效力排序与阈值
+目标是先让查询本身精确，再限制定义或输出范围。不同项目的命中数和响应大小差异很大，不使用旧项目的字节数或倍率作为预期值。
 
-> 核心原则（为何不能降级）见 `references/usage-guide.md` §2。
+| 优先级 | 收窄手段 | 适用情况与作用 | 注意 |
+|:---|:---|:---|:---|
+| 1 | 精确 query | `explore`、`query`；提供准确符号名、文件名或 route | 泛词会匹配多个定义；文件名通常比泛化描述更容易定位，但实际结果依代码库而变 |
+| 2 | 定义/路径限定 | 符号查询用 `-f/--file`；项目边界用 `-p/--path` 或对应命令的位置路径 | `-f` 未匹配时部分符号命令会回退到全部定义，需检查 warning |
+| 3 | 分解任务 | 将宽流程拆为入口、单个符号关系、契约和下游实现等子查询 | 比在一次查询中塞入很多泛主题更容易核对结果范围 |
+| 4 | 结果列表/图深度 | `--limit`、`--depth`、`--max-nodes` | 每个选项只控制其命令定义的范围；不保证整个响应按比例缩小 |
+| 5 | 源码文件数 | MCP `maxFiles` 或 CLI `--max-files` | `maxFiles` 可能改变入选文件集合，输出大小不保证单调变化；不作为首选收窄手段 |
 
-**目标**：使单次 codegraph 调用结果规模 ≤ 当前宿主的 MCP 结果截断阈值。该阈值**因宿主而异**（不同 Agent 宿主对 MCP 文本结果的截断上限不同，常见在 8KB~20KB 区间，也可能更大），**MUST** 以当前宿主的实际阈值为准，不要照搬本文档的示例值。
+## 1. MCP `codegraph_explore`
 
-### 0.1 收窄手段效力排序（实测，MUST 按此优先级）
+| 参数 | 要求 | 说明 |
+|:---|:---|:---|
+| `query: string` | 必填 | 符号名、文件名、route 或自然语言描述。精确目标优先 |
+| `projectPath: string` | 必填 | 目标仓库的绝对路径；根目录或子目录均可向上解析最近的 `.codegraph/`。未索引父目录不会向下查找子项目 |
+| `maxFiles?: number` | 可选 | 限制响应中提供源码的文件数。当前 schema 声明默认值按索引规模分档：少于 150 个文件为 4，少于 500 个为 5，其余为 8；以实际挂载 schema 为准 |
 
-在 3,186 文件 / 101,302 节点的实测项目上，各手段对输出体积的影响差异极大：
+每次查询应确认实际挂载的工具名和 schema。工具名可能由宿主包装；调用语法由宿主提供，不要套用某个 SDK 示例。当前 CodeGraph MCP 以 `codegraph_explore` 提供综合探索；若宿主工具清单不同，以实际清单为准。
 
-| 优先级 | 手段 | 实测效果 | 说明 |
-| :--- | :--- | :--- | :--- |
-| **1（首选）** | **查询精度**（精确符号名/文件名） | 11KB vs 27KB | 决定性因素 |
-| **2（首选）** | **`-f/--file` 文件收窄** | 249KB → 262B（**约 950 倍**） | 对 `callers`/`callees`/`impact` 等符号类命令**最有效**，见 §2 |
-| 3（辅助） | `--limit` | 249KB → 232KB（约 7%） | 仅截断列表尾部，**不能**控制主体体积（⚠P3） |
-| 4（辅助） | `--max-files` / `maxFiles` | 27KB → 26KB（约 2.5%） | 影响很小，**不是**主要手段（⚠P7） |
+## 2. CLI 查询参数
 
-**结论**：**MUST** 优先用「精确符号名 + `-f` 文件收窄」；`--limit` 与 `maxFiles` 仅作辅助兜底。
+下表中的项目路径参数只表示目标仓库；`affected` 的 changed files 是另一组输入，详见该行。
 
----
+| 命令 | 常用参数及默认值 | 如何使用 |
+|:---|:---|:---|
+| `explore <query...>` | `-p/--path`、`--max-files` | 查询符号/文件相关源码与调用路径。CLI help 未声明 `--max-files` 默认值；不传时使用程序默认行为 |
+| `query <search>` | `-p/--path`、`-l/--limit`（10）、`-k/--kind`、`-j/--json` | 名称搜索。kind 应符合语言和节点类型；未知 kind 可静默返回空 |
+| `callers <symbol>` / `callees <symbol>` | `-p/--path`、`-f/--file`、`-l/--limit`（20）、`-j/--json` | 分析上游调用方/下游调用点。limit 按 definition 限制关联结果，JSON union 也受限 |
+| `impact <symbol>` | `-p/--path`、`-f/--file`、`-d/--depth`（2）、`-j/--json` | 沿关系分析符号影响范围；文件限定用于区分同名定义 |
+| `implementations <symbol>` | `-p/--path`、`-f/--file`、`-d/--depth`（1，范围 1–6）、`-j/--json` | 查找实现/继承指定类型的子类型；depth 1 表示直接实现者 |
+| `node <symbol>` | `-p/--path`、`-f/--file` | 查看符号定义与关系；`-f` 在此模式可用于同名符号消歧 |
+| `node --file <file>` | `-p/--path`、`--symbols-only`、`--offset`、`--limit` | 文件路径必须跟在 `--file` 后。先看符号映射，再按 1-based 行号分段读取 |
+| `context <task...>` | `-p/--path`、`-f/--format`（markdown）、`-n/--max-nodes`、`--no-code` | 组合任务相关节点与关系；format 取 markdown/json；max-nodes 必须是正整数 |
+| `files` | `-p/--path`、`--filter`、`--pattern`、`--tests`、`--no-tests`、`--format`（tree）、`--max-depth`、`--no-metadata`、`-j/--json` | 查看索引文件结构。max-depth 只对 tree 生效；no-metadata 只隐藏元数据，不减少文件条目 |
+| `affected [files...]` | `-p/--path`、`--stdin`、`-d/--depth`（5）、`-f/--filter`、`-q/--quiet`、`--cross-tier`、`-j/--json` | 项目根用 `-p/--path`；changed files 用位置参数列表或 stdin。filter 定义计作 test 的文件；cross-tier 额外跟踪可识别的跨进程边界 |
+| `status [path]` | 位置路径、`-j/--json`、`--strict` | 查看索引状态；strict 检查索引完成、新鲜度和语言解析状态，失败时退出码为 1 |
+| `cycles [path]` | 位置路径、`-j/--json` | 列出循环导入；存在循环时退出码为 1 |
 
-## 1. MCP 工具 `codegraph_explore`（首选通道）
+大多数查询命令以 `-p/--path <project>` 指定项目；`status`、`cycles` 和索引运维命令以 `[path]` 位置参数指定项目。`affected` 同时有项目路径与 changed-file 输入，不能混为一项。跨命令复用 `-f` 前要核对其长选项含义。
 
-官方参数形状：`{ query: string; maxFiles?: number; projectPath: string; }`
+## 3. 索引运维与非查询命令
 
-| 参数 | 作用 | 用法 |
-| :--- | :--- | :--- |
-| `query` | 探索查询（自然语言或符号名/文件名集合） | 必填；**MUST 用精确符号名**。**精度技巧**：用**文件名（带扩展名）**比用**符号名**精度高 3.5~8.3 倍（实测数据见 `measurements.md` §2.1） |
-| `maxFiles` | 限制返回源码的文件数上限（**实测默认 8**，非工具声明的 12） | **辅助手段**，影响有限（见 §0.1）；可预设 `maxFiles: 3` 作兜底，但**不要指望它解决超限**（⚠P7） |
-| `projectPath` | 目标项目绝对路径（解析最近的 `.codegraph/`） | **必填**（实测：省略会被运行时校验拒绝，报 `must have required properties projectPath`）。工具描述虽称"可省略则用会话默认项目"，但**实际校验强制要求**，**MUST** 始终显式传入 |
+索引运维命令的项目路径均为位置参数 `[path]`。
 
----
+| 命令 | 作用及选项 | 注意 |
+|:---|:---|:---|
+| `init [path]` | 初始化并首次建索引。`-i` 为 deprecated 兼容选项；`-f` 允许覆盖 home/文件系统根保护；`-y` 跳过提示；`--local-only` 调整 `.codegraph/.gitignore` | 创建索引并可能改 `.gitignore` |
+| `sync [path]` | 增量同步；`-q` 静默 | 写入索引 |
+| `index [path]` | 从头重建；`-q` 静默；`-v` 详细输出；`-f` 是根路径保护覆盖，不是重建开关 | 重建索引 |
+| `uninit [path]` | 移除项目索引；`-f` 跳过确认 | 删除 `.codegraph/` |
+| `unlock [path]` | 移除阻塞索引的陈旧锁 | 只在发现陈旧锁时删除锁文件；无陈旧锁时无操作 |
+| `telemetry [status\|on\|off]` | 查看或设置遥测 | 遵循主文件遥测前置步骤；关闭会清除未发送缓冲 |
+| `daemon` / `daemons` | 交互管理后台 daemon | 可能停止所选进程 |
+| `upgrade [version]` | 更新 CLI；`--check` 检查更新；`-f` 强制重装 | 检查会联网；安装/重装会修改 CLI |
+| `install` | 配置 MCP server；`-t` 目标、`-l` 位置、`-i` 同时索引当前项目、`--refresh` 重写先前安装；`--print-config <id>` 只打印配置 | 通常改 Agent 配置；`-i` 也会写索引 |
+| `uninstall` | 移除 Agent 配置；`--keep-cli` 保留 CLI | 修改 Agent 配置 |
+| `version` / `--version` | 显示版本 | 只读 |
+| `help [command]` / `--help` | 显示帮助 | 只读 |
 
-## 2. CLI 命令参数表（MCP 不可用或需精确收窄时）
+## 4. 参数共性与注意事项
 
-> **⚠ 列说明**：带 ⚠P# 的命令存在已知陷阱，**使用前 MUST 读 `pitfalls.md` 对应条目**。
+- **`-f` 不是通用含义**：callers/callees/impact/node/implementations 为 file；affected 为 filter；context 为 format；init/index/uninit 各自另有运维语义。
+- **文件限定可能回退**：符号命令的 `-f` 未匹配时可能 warning 并显示全部定义；核对 warning 和目标文件。
+- **affected 路径有两组**：`-p/--path` 指项目根，`[files...]`/`--stdin` 指 changed files；`-f/--filter` 是测试 glob。
+- **深度和结果数依图结构而异**：`affected --depth` 的 0/负值会得到 0 个测试结果，但不保证遍历节点数为 0；判断漏测时同时查看遍历计数和测试结果。
+- **输出规模依内容**：文件数、定义数、图边数和源码长度随项目变化；`--limit`、`maxFiles`、`max-nodes` 只限制各自定义的对象，不保证整体响应同比例缩小。
+- **`--json` 不通用**：当前 CLI help 为 query/callers/callees/impact/implementations/affected/files/status/cycles 声明 JSON 选项；explore/node/context 分别使用自然文本、文件模式参数或 `--format json`。
+- **`files` 输出视图不同**：`--max-depth` 仅限 tree；flat/grouped 可能输出完整条目，`--no-metadata` 仅隐藏元数据。
 
-| 命令 | 收窄相关参数 | 默认值 | 用途 | 陷阱 |
-| :--- | :--- | :--- | :--- | :--- |
-| `codegraph explore <query>` | `--max-files <n>` | **8** | 限制返回源码文件数，与 MCP `maxFiles` 等价；**辅助手段**。注：传 `0` 等同默认 8（非"不返回源码"） | ⚠P7 |
-| `codegraph callers <symbol>` | **`-f, --file <path>`** / `-l, --limit <n>` | 20 | **`-f` 为首选收窄**（按文件路径/后缀限定符号定义）；`--limit` 为 **per-definition**（每个定义最多 N 个 caller），**不减少定义数** | ⚠P2 P3 P4 |
-| `codegraph callees <symbol>` | **`-f, --file <path>`** / `-l, --limit <n>` | 20 | 同上（`--limit` 亦为 per-definition） | ⚠P2 P3 P4 |
-| `codegraph impact <symbol>` | **`-f, --file <path>`** / `-d, --depth <n>` | 2 | **`-f` 为首选收窄**；`--depth` 控制爆炸半径遍历深度。注：`--depth 0`/`1`/负数均等同最小深度（不报错） | ⚠P2 P4 |
-| `codegraph query <name>` | `-l, --limit <n>` / `-k, --kind <kind>` | 10 | 符号模糊搜索条数 + 类型过滤；**MUST 预设 `--limit 5 --kind class`**。注：`--limit` 在 `--kind` **过滤后**生效（返回数 = `min(limit, kind 命中数)`）。**匹配算法**：子串 + 编辑距离≤2，**大小写不敏感**（见 `measurements.md` §1.1） | ⚠P1 |
-| `codegraph node <symbol>` | `--file <file>` / `--offset <n>` / `--limit <n>` / `--symbols-only` | — | **文件模式**：`node --file <路径> [--symbols-only] [--offset N --limit M]`；大文件**MUST 先 `--symbols-only` 再分段读**（写法陷阱见 ⚠P11） | ⚠P10 P11 |
-| `codegraph context <task>` | `-n, --max-nodes <n>` / `--no-code` / `-f, --format <md\|json>` | **20** | 按任务构建上下文（符号+关系+代码块）；`--no-code` 仅出结构（实测 4KB→1KB）。注：`--max-nodes` **只接受正整数**，传 `0`/`-1` 会报错 | ⚠P2 |
-| `codegraph files` | `--filter <dir>` / `--pattern <glob>` / `--max-depth <n>` / `--no-metadata` / `-j, --json` | tree | 从索引输出文件结构，用于先摸清项目布局。**默认输出极大（实测 3,186 文件项目达 437KB），MUST 先加 `--max-depth` 收窄**；**`--format flat`/`grouped` 忽略 `--max-depth`，禁止使用**（⚠P9） | ⚠P8 P9 |
-| `codegraph affected [files...]` | `-d, --depth <n>` / `-f, --filter <glob>` / `--stdin` / `-q` / `-j, --json` | 5 | 按改动文件找受影响的测试文件。**`--filter` 会替换默认的 test 过滤**（见 ⚠P5）。注：`--depth` **直接影响结果数**（见 ⚠P6） | ⚠P2 P5 P6 |
-| `codegraph status` | `-j, --json` | — | 索引健康度统计 | — |
-| `codegraph init` / `sync` / `index` / `uninit` | 运维类 `-f` 语义见 `references/cli-commands.md` §3 | — | 索引运维 | ⚠P12 |
+## 5. 跨版本核对
 
-> **`-f` 短选项含义与 `--json` 支持矩阵**：见 `references/cli-commands.md` §1 注。
->
-> **`path` 参数形式不统一（易误用）**：`explore`/`callers`/`callees`/`impact`/`query`/`node`/`context`/`files`/`affected` 用 **`-p, --path <path>`**；`status`/`init`/`sync`/`index`/`uninit` 用 **位置参数 `[path]`**（传 `-p` 会报 `unknown option '-p'`）。详见 ⚠P12。
+使用不同 CLI 版本或不同 MCP schema 时：
 
-**`--kind` 有效取值（实测）**：`method`、`class`、`field`、`enum`、`enum_member`、`interface`、`route`、`constant`、`namespace`、`import`、`file`。
-
-> **注意**：**没有 `func` / `function`**——传 `--kind func` 会返回空结果（不报错，静默无命中），极易误判为"符号不存在"。Java 方法请用 `--kind method`。详见 ⚠P1。
-
----
-
-## 3. 大项目实战速查
-
-> 本表仅列**参数组合**；规则依据（为何这样做）见 `references/usage-guide.md` §2。
-
-| 场景 | 参数组合（首选） |
-| :--- | :--- |
-| 枚举类定位（如 `XxxStatusEnum`） | 精确符号名 `XxxStatusEnum.java` + `--kind enum` |
-| 实体字段列表（宽表 130 列） | `node --file <Entity.java> --symbols-only` 先看结构，再 `node --file <Entity.java> --offset N --limit M` 读区段 |
-| callers/callees 超限 | **`-f <目标文件>` 收窄** + 精确符号 `setXxxField` + `--limit 10` |
-| 符号模糊搜索超限 | 精确符号名 + `query --limit 5 --kind class` |
-| 查看项目文件结构 | `files --max-depth 2`（**禁止无参数 `files`**，默认 437KB） |
-
----
-
-## 4. 索引健康度与运维
-
-索引健康度检查、运维命令与 `--force` 语义详见 `references/cli-commands.md` §3–§4。
-
----
-
-## 5. 跨版本兼容性兜底（MUST）
-
-### 5.1 版本校验（使用前 MUST 执行）
-
-```bash
-"$CG" --version          # 获取当前版本
-```
-
-| 情况 | 处置 |
-| :--- | :--- |
-| 版本与参照版本**主次版本一致**（如 1.6.x） | 可直接使用本文档 |
-| 版本**主次版本不同**（如 1.7.x / 2.x） | **MUST** 执行 §5.2 重新校验 |
-| 无法获取版本 | **MUST** 执行 §5.2 重新校验 |
-
-### 5.2 重新校验流程（版本不符时 MUST 执行）
-
-按以下顺序校验，**任一项不符即以实测为准并更新本文档**：
-
-1. **参数存在性**：`"$CG" <command> --help`，确认本文档列出的参数仍存在；
-2. **默认值**：对关键参数（`--max-files` / `--max-nodes` / `--depth` / `--limit`）实测默认行为；
-3. **高危行为**：按 `measurements.md` §3「版本升级后高危复测清单」逐条复测 P1–P12；
-4. **MCP 工具 schema**：确认 `codegraph_explore` 的 `projectPath` 是否仍为必填、`maxFiles` 声明默认值是否仍与实际不符。
-
-### 5.3 兜底原则（MUST）
-
-- **实测优先于文档**：本文档与实测冲突时，**一律以实测为准**；
-- **不静默套用**：版本不符且未重新校验时，**MUST NOT** 直接套用本文档的默认值/阈值；
-- **不假设向后兼容**：**MUST NOT** 假设旧版参数在新版仍有效（如 `--kind` 取值集合可能变化）；
-- **失败即降级**：若某参数在新版已不存在，**MUST** 改用 `--help` 列出的等价参数，而非强行传入。
-
----
-
-## 6. 陷阱索引（参数 → 陷阱编号）
-
-| 参数 | 陷阱编号 | 一句话风险 |
-| :--- | :--- | :--- |
-| `--kind` | P1 | 非法值（含 `func`）静默返回空，误判为符号不存在 |
-| `-f` | P2 | 短选项含义**因命令而异**（`--file`/`--filter`/`--format`/运维） |
-| `--limit` | P3 | per-definition，**不减少定义数** |
-| `-f`（未命中） | P4 | 不报错，反而显示全部定义 → 结果变多要警惕 |
-| `affected --filter` | P5 | glob 命中 changed file 本身时**跳过依赖遍历** |
-| `affected --depth` | P6 | 默认 5 **漏报**；0/1/负数返回 0 |
-| `maxFiles` / `--max-files` | P7 | 体积**非单调**（改入选集合而非截断） |
-| `files`（无参数） | P8 | 默认输出 437KB |
-| `--format flat/grouped` | P9 | **忽略 `--max-depth`**，收窄完全失效 |
-| `node`（符号模式） | P10 | 忽略 `--symbols-only`/`--offset`/`--limit` |
-| `node --file` | P11 | 路径必须是 `--file` 的**值**，否则选项失效或报错 |
-| `path` 参数 | P12 | `-p` vs 位置参数**不统一** |
+1. 先核对版本和当前 `--help`/MCP schema，不根据旧参数表猜测。
+2. 区分帮助声明的参数形状/默认值与实际运行行为。
+3. 对会写索引、改 Agent 配置、联网、启停进程或删除内容的核对，先说明具体副作用并取得该操作决定。
+4. 不同项目规模、代码快照和索引版本产生的结果数量/输出大小不可直接用来归因版本差异；对比须控制相同代码与索引条件。
