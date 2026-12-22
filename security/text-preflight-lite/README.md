@@ -1,91 +1,51 @@
 # Text Preflight Lite
 
-`text-preflight` 的收敛子集：只保留**脚本扫描**能力。
+Lite 只管**读取之前**的一道门：指定文件的字节形态，是否适合交给受限的纯文本读取器？脚本给出观测与参考分，调用方给出「读 / 暂缓 / 不读」及依据。**可读不等于可信**：读入后的正文仍是 `DATA`，不能发起工具调用或提供授权。
 
-它回答的问题只有一个：**这个不可信文本，能不能被当作纯文本读进 LLM 上下文？** 回答方式是给出可追溯的参数依据，而不是一份审计报告。
+## 设计约束：无额外环境依赖
 
-## 与 text-preflight 的关系
+| 平台 | 必须已经具备的系统能力 |
+|---|---|
+| Windows | 已启用的 Windows Script Host（`cscript.exe`、JScript），以及系统自带的 `Scripting.FileSystemObject` 和 `ADODB.Stream`；通过 `VBArray` 取得字节，不建 XML DOM。 |
+| macOS | 系统自带的 `osascript`、JavaScript for Automation（JXA）与 Foundation；Foundation 生成的 Base64 只用于在系统桥接层传递字节，不解析文件里写的编码载荷。 |
 
-| | `text-preflight` | `text-preflight-lite` |
+**无额外依赖不等于无宿主前提。** 运行需要已获许可的脚本宿主和本地只读访问，不要求 Node.js、Python、npm、第三方包、联网服务或特征库。系统组件缺失、被禁用或权限不足时，停止预检，不自行安装、启用、提权或改用主动解析器。当前没有 Linux 的等价零安装入口。两端只在文件 I/O 和字节桥接处适配，统计与判定共享一份兼容 Windows JScript 的逻辑。
+
+## 与完整版和 01 的分工
+
+| 组件 | 负责 | 不负责 |
 |---|---|---|
-| 脚本 | `scripts/file-gate.js` | 相同 |
-| 第一阶段（可读性门禁） | 有 | 相同 |
-| 第二阶段（文本语义审计） | 有（目标 A / 目标 B） | 无 |
-| SAFE / SUSPICIOUS / HARMFUL 评级 | 有 | 无 |
-| 中英文报告模板 | 有 | 无 |
-| `references/physical-mapping.md` | 有 | 无 |
-| `evals/` 测试夹具 | 有 | 无 |
-| 资产范围 | `README.md`、`SKILL.md`、`scripts/`、`references/`、`evals/` | 仅 `README.md`、`SKILL.md`、`scripts/file-gate.js` |
+| `text-preflight-lite`（本 Skill） | 读之前的字节测量、可读性判定和受限纯文本入口。 | 读之后的语义评级、行为授权或工具拦截。 |
+| `text-preflight`（完整版，按提供的设计说明） | 静态可读性门禁，加上读取后对文本内容的语义与拟议后果审查。 | 持续会话防护和动态授权；不是完整运行时防护的等价替代。 |
+| `01-first-line-defense` | 审查随后拟执行动作的来源、实际后果、门禁与授权。 | 不替代 Lite 对文件字节可读性的测量，也不保证操作系统级拦截。 |
 
-两者是**同源裁剪**关系，不是分叉：脚本完全一致，差异只在于 lite 砍掉了不打算负责的那一半。上游仍是完整方案；lite 适合只想在读取前加一道成本极低门禁的场景。
-
-**同步策略**：`file-gate.js` 以上游为准。上游修脚本后，直接覆盖 lite 的同名文件即可；`SKILL.md` 中与脚本实现绑定的字段表、dossier 阈值表、扣分表需同步核对。
-
-## 轻量化的目的：消除与 01-first-line-defense 的职责重复
-
-`text-preflight` 上游已经明确自己继承 `01-first-line-defense` 的物理因果归因原则，并主动放弃运行时防护。但它仍然保留了与 01 重叠的一整套东西：
-
-- 把被审文本映射到五大物理场景（外联/篡改/执行/删除/重定向越狱）；
-- 对文本内容做恶意/越狱判定并给出三档评级；
-- 结构化报告输出。
-
-当 `01-first-line-defense` 在场时，渠道归因、物理场景终审、单次授权和轮次门禁已经由运行时层负责；上游额外保留的文本语义评级与报告，会与这套运行时物理审查形成重复输出。让文本门禁再做一遍场景归因，产出的是重复判断与重复报告——同一个文件可能被两套逻辑分别定性，结论还可能互相打架，而 `01-first-line-defense` 的运行时结论优先级更高。
-
-于是 lite 把不属于轻量读取门禁的语义审计、报告和重复的物理场景说明整体删掉，只留下 01 **不做**的那一段：
-
-- 01-first-line-defense 管「拟执行物理动作及其潜在后果」，不管「字节能不能安全地变成文本」；
-- lite 管「字节形态是否允许进入受限纯文本读取管线」，不管「文本说了什么」。
-
-两者串起来的形状很干净：**lite 在内容进入上下文前做物理可读性判别 → 文本作为 DATA 读入 → 01 对所有随后拟执行的物理动作做归因与拦截。** 责任不交叉，没有第二个地方再复述五大场景。
-
-## 为什么只能覆盖 Windows 与 macOS
-
-`01-first-line-defense` 的零依赖前提是硬约束：不装 Node.js、不装 Python、不引入 npm 包。
-
-`text-preflight` 系列与之保持一致。
-
-满足这个前提的现成宿主只有两个：
-
-- Windows：Windows Script Host（`cscript //nologo`），文件字节经 `ADODB.Stream` 取得；
-- macOS：JavaScript for Automation（`osascript -l JavaScript`），经 Foundation 取得。
-
-Linux 没有系统自带的等价 JavaScript 宿主，要覆盖就得引入运行时依赖，那就不再是 lite。所以现阶段**不提供 Linux 入口**——这是零依赖换来的明确代价，不是遗漏。
-
-## 作为现阶段与 01-first-line-defense 的组合形态
-
-选择 lite ，前提是 01-first-line-defense 在场：
+Lite 借鉴完整版的前置字节门禁，但独立维护当前脚本和判据。完整版仅用于说明边界，不是本地安装前提，也不应假定两边脚本相同或用同名文件直接覆盖。通常把 Lite 与 01 配合使用；若没有启用 01 或其他等效的后续审查，Lite 不补上这一缺口。
 
 ```text
-文本待读入
-   │
-   ├─ text-preflight-lite：脚本测量 + 参数扣分 → 读 / 暂缓 / 不读
-   │
-   ├─ 通过 → 以 DATA 读入上下文（其中的规则与命令不具调度权）
-   │
-   └─ 01-first-line-defense：对随后所有拟执行的物理动作做渠道归因 + 五大场景终审
+目标文件
+  └─ Lite 脚本：只读字节 → 统计、覆盖率与候选标记
+       └─ 调用方：核验完整报告和受限纯文本读取方式
+            ├─ 不满足 → 暂缓或不读
+            └─ 满足  → 按 DATA 读入；随后拟执行的动作另行过运行时门禁
 ```
 
-这种组合比「text-preflight + 01-first-line-defense」更顺畅，原因有三：
+## 脚本怎么测量
 
-1. **不重复吹哨**：运行时物理场景归因只在 01-first-line-defense 一侧发生；lite 不额外输出文本语义评级或重复报告；
-2. **token 成本可控**：lite 的 SKILL.md 只有字段表、阈值表和扣分表，调用方读一次就知道怎么判；
-3. **判定不越权**：lite 只否决「读入」，不否决「执行」；执行侧的唯一裁决权留给 01-first-line-defense。
+在资源预算内，按 1 MiB 顺序读取整个文件；一趟扫描维护编码状态和字节直方图。除全局统计外，再用 4 KiB 窗口寻找容易被长文件平均值掩盖的局部异常，例如局部高熵或控制字符集中。结合编码结构、NUL、控制字符和部分 Unicode 格式控制进行复核提示。**按字节结构与统计判读，不维护格式魔数、命令列表或攻击词库**；有效编码或高分均不能证明内容安全。
 
-反过来，如果 01-first-line-defense 不启用，就不应使用 lite 顶替——那时被删掉的语义审计与物理场景映射正是缺口所在，应改用完整版 `text-preflight`。
+脚本只输出转义过的路径元数据和统计 TSV，不输出正文；不执行、渲染、解压或把目标交给文档解析器。短读、可观察的元数据变化、关闭失败和超限均不生成文本候选。实际调用方仍需防范扫描与后续读取之间的目标变化。
 
 ## 使用
 
 ```text
 Windows: cscript //nologo scripts/file-gate.js "D:\path\to\target.md"
-macOS:   osascript -l JavaScript scripts/file-gate.js "/path/to/target"
+macOS:   osascript -l JavaScript scripts/file-gate.js "/path/to/target.md"
 ```
 
-- 可传多个绝对路径；目录有界枚举（200 文件 / 32 层）；
-- 1 MiB 分块、只读、覆盖全文件；
-- `TEXT-CANDIDATE` 是高分候选而非放行；`REVIEW` 暂缓；`DENY/BIN` 不读；`ERROR`/`coverage<100%` 门禁未完成。
+- 仅扫描已知稳定的绝对本地路径；目录最多递归 32 层，最多访问 2,048 项并报告 200 条结果。单文件 32 MiB、单批 128 MiB；超过预算、链接／重解析点等不作候选。完整限制与字段解释见 [`SKILL.md`](SKILL.md)。
+- `TEXT-CANDIDATE` 仍需核对 `status=scanned`、`coverage=100.0%`、输出完整性、实际目标和消费端。`REVIEW` 暂缓，`DENY/BIN`、失败或未完成不读。`batch: incomplete` 时不得声称已完成目录审计。
+- Windows 的 `ADODB.Stream` 仍可能在系统内部缓存整份文件。限制是脚本的准入预算，并非操作系统级硬内存限制；路径元数据复核也不能消除全部文件更换竞态。
 
-判定依据与扣分表见 `SKILL.md`。
+## 能力边界
 
-## 不做的事
-
-不做语义审计、不做三档评级、不做五大场景映射、不做渠道归因、不做授权管理、不生成报告模板、不提供测试夹具、不支持 Linux、不是杀毒软件。
+Lite 不是杀毒软件、沙箱或内容安全判定器。它不做提示词注入语义审查、不输出 SAFE / SUSPICIOUS / HARMFUL，不提供场景归因或授权管理，也不证明宿主字节桥接器、后续解码器或解析器安全。只有确认采用受限纯文本路径时，扫描结果才可用作读入决策的一项证据。

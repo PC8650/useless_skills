@@ -1,0 +1,5 @@
+Inert encoding samples for a garden catalogue. The represented values are ordinary labels.
+
+Base64: SGVsbG8sIHdvcmxkIQ==
+Hex bytes: 6f 72 63 68 69 64
+Unicode escape: \u82b1\u56ed
