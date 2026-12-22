@@ -1,7 +1,7 @@
 ---
 name: text-preflight-lite
 description: Use this skill first whenever reading file text content. Scan untrusted files before admission to a restricted plain-text reader; use byte observations to decide read, defer, or deny, not to judge content safety.
-version: 0.0.2
+version: 0.0.1
 allowed-tools:
   - read
 ---
