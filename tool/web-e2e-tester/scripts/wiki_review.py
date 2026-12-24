@@ -3,12 +3,12 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 _WIKI_ROOT = Path(os.environ.get("WEB_E2E_WIKI_ROOT", str(Path(__file__).resolve().parent.parent / "wiki")))
 INDEX_JSON = str(_WIKI_ROOT / "index.json")
 SESSION_BASE_DIR = os.environ.get("WEB_E2E_SESSION_BASE_DIR", os.path.join(tempfile.gettempdir(), "agent_web_e2e_sessions"))
-import time
 
 
 def _load_index(path):

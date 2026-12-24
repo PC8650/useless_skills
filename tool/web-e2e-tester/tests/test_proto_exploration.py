@@ -43,28 +43,28 @@ from proto.render_md import _render_md
 class ProtoExplorationTests(unittest.TestCase):
     def test_coverage_console_diagnostics_do_not_translate_saved_reports(self):
         st = _new_pstate()
-        st['pages'].append({'name': '订单页', 'scope_status': 'pending'})
+        st['pages'].append({'name': 'Fixture Page', 'scope_status': 'pending'})
         artifact = build_coverage(st)
         console = build_coverage(st, console=True)
-        self.assertIn('页面 订单页 的语义范围尚待 LLM 判定', artifact['blocking_reasons'])
-        self.assertIn('Page 订单页 is awaiting a scope decision.', console['blocking_reasons'])
+        self.assertIn('页面 Fixture Page 的语义范围尚待 LLM 判定', artifact['blocking_reasons'])
+        self.assertIn('Page Fixture Page is awaiting a scope decision.', console['blocking_reasons'])
         self.assertEqual(console['ready_to_emit'], artifact['ready_to_emit'])
         self.assertEqual(console['pages'], artifact['pages'])
 
     def test_critical_flow_verified_requires_evidence_and_updates_flow_status(self):
         st = _new_pstate()
-        flow, created = register_flow(st, "acceptance", "整改验收", "dist演示脚本", page="整改验收",
-                                      trigger_ref="p10", expected="验收弹窗出现")
+        flow, created = register_flow(st, "acceptance", "Fixture Flow", "synthetic source", page="Fixture Page",
+                                      trigger_ref="p10", expected="dialog appears")
         self.assertTrue(created)
         self.assertEqual(flow["steps"][0]["status"], "planned")
         with self.assertRaisesRegex(ValueError, "actual observation in --observed"):
             update_flow_step(st, "acceptance", "step-1", "verified", evidence="event:e1")
         with self.assertRaisesRegex(ValueError, "requires --evidence"):
-            update_flow_step(st, "acceptance", "step-1", "verified", observed="看到弹窗")
-        ensure_state(st, "s2", "整改验收", "u", status="scanned")
-        st["events"].append({"event_id": "e1", "page": "整改验收"})
+            update_flow_step(st, "acceptance", "step-1", "verified", observed="dialog visible")
+        ensure_state(st, "s2", "Fixture Page", "u", status="scanned")
+        st["events"].append({"event_id": "e1", "page": "Fixture Page"})
         step = update_flow_step(st, "acceptance", "step-1", "verified", evidence="event:e1,state:s2",
-                                observed="验收弹窗可见，展示验收方式选项")
+                                observed="dialog and options visible")
         self.assertEqual(step["evidence"], ["event:e1", "state:s2"])
         self.assertEqual(flow["status"], "verified")
 
@@ -81,17 +81,17 @@ class ProtoExplorationTests(unittest.TestCase):
         st["pages"] = [{"name": "P", "url": "u", "canonical_url": "u", "scope_status": "included",
                          "snapshot_file": __file__, "state_ids": ["s1"], "current_state_id": "s1"}]
         ensure_state(st, "s1", "P", "u", status="scanned", interactive_refs=[], covered_refs=[], uncovered_refs=[])
-        st["events"].append({"event_id": "ev-dialog", "page": "P", "target": "验收", "action_taken": "overlay_open"})
-        register_flow(st, "accept-flow", "验收流程", "dist演示 A7/A8")
-        add_flow_step(st, "accept-flow", "open-dialog", "打开验收弹窗", page="P", expected="弹窗显示验收分支")
-        add_flow_step(st, "accept-flow", "accepted-result", "验收提交后状态与通知变化", page="P",
-                      branch_key="accepted", expected="记录已销号并出现正面清单通知")
+        st["events"].append({"event_id": "ev-dialog", "page": "P", "target": "Dialog", "action_taken": "overlay_open"})
+        register_flow(st, "accept-flow", "Fixture Flow", "synthetic source A/B")
+        add_flow_step(st, "accept-flow", "open-dialog", "Open dialog", page="P", expected="Dialog branch is visible")
+        add_flow_step(st, "accept-flow", "accepted-result", "Observe resulting state and notice", page="P",
+                      branch_key="accepted", expected="State changes and a notice appears")
         update_flow_step(st, "accept-flow", "open-dialog", "verified", evidence="event:ev-dialog",
-                         observed="验收弹窗已打开，能看到验收方式与取消按钮")
+                         observed="Dialog is visible with options and a cancel control")
         report = build_coverage(st)
         self.assertFalse(report["ready_to_emit"])
         self.assertEqual(report["totals"]["critical_flow_unverified_count"], 1)
-        self.assertTrue(any("验收提交后" in reason for reason in report["blocking_reasons"]))
+        self.assertTrue(any("resulting state" in reason for reason in report["blocking_reasons"]))
 
     def test_coverage_rejects_verified_step_when_evidence_is_removed_or_observation_blank(self):
         st = _new_pstate()
@@ -124,12 +124,12 @@ class ProtoExplorationTests(unittest.TestCase):
                          "scope_decision_evidence":{"kind":"explicit_scope_decision"},
                          "snapshot_file": __file__, "state_ids": ["s1"], "current_state_id": "s1"}]
         ensure_state(st, "s1", "P", "u", status="scanned", interactive_refs=[], covered_refs=[], uncovered_refs=[])
-        register_flow(st, "flow-a", "关键流程", "验收说明")
+        register_flow(st, "flow-a", "Fixture Flow", "synthetic source")
         add_flow_step(st, "flow-a", "step-1", "观察动作后结果", page="P")
         report = build_coverage(st)
         self.assertFalse(report["ready_to_emit"])
         self.assertEqual(report["totals"]["critical_flow_unverified_count"], 1)
-        self.assertTrue(any("关键流程" in reason for reason in report["blocking_reasons"]))
+        self.assertTrue(any("Fixture Flow" in reason for reason in report["blocking_reasons"]))
         st["events"].append({"event_id": "e1", "page": "P"})
         update_flow_step(st, "flow-a", "step-1", "verified", evidence="event:e1",
                          observed="后继状态与预期一致")
@@ -144,7 +144,7 @@ class ProtoExplorationTests(unittest.TestCase):
         ensure_state(st, "s1", "P", "u", status="scanned", interactive_refs=[], covered_refs=[], uncovered_refs=[])
         ensure_state(st, "s2", "P", "u2", status="discovered", discovered_refs=["p2"],
                      discovery_source={"parent_state": "s1", "trigger_ref": "p1"})
-        register_flow(st, "flow-a", "关键流程", "验收材料", page="P", trigger_ref="p1")
+        register_flow(st, "flow-a", "Fixture Flow", "synthetic source", page="P", trigger_ref="p1")
         frontier = build_frontier(st)
         self.assertEqual(frontier["post_action_scans_required"][0]["state_id"], "s2")
         self.assertEqual(frontier["critical_flows"][0]["flow_id"], "flow-a")
@@ -349,11 +349,11 @@ class ProtoExplorationTests(unittest.TestCase):
             "covered_refs":["p2"],
             "uncovered_refs":["p1","p2","p3","p9","p4"],
             "interactive_items":[
-                {"ref":"p1","text":"编辑"},
-                {"ref":"p2","text":"已覆盖"},
-                {"ref":"p3","text":"取消"},
-                {"ref":"p9","text":"打开"},
-                {"ref":"p4","text":"保存"},
+                {"ref":"p1","text":"Edit"},
+                {"ref":"p2","text":"Covered"},
+                {"ref":"p3","text":"Cancel"},
+                {"ref":"p9","text":"Open"},
+                {"ref":"p4","text":"Save"},
             ],
         }
         self.assertTrue(is_branch_state(state))
@@ -452,7 +452,7 @@ class ProtoExplorationTests(unittest.TestCase):
                      interactive_items=[
                          {"ref":"p1","text":"Query","tag":"button"},
                          {"ref":"p2","text":"Option A","tag":"li"},
-                         {"ref":"p3","text":"取消","tag":"button"},
+                         {"ref":"p3","text":"Cancel","tag":"button"},
                      ],
                      covered_refs=[],uncovered_refs=["p1","p2","p3"],
                      overlay_count=1,
@@ -534,7 +534,7 @@ class ProtoExplorationTests(unittest.TestCase):
                          "scope_status":"included", "scope_decision_evidence":{"kind":"explicit_scope_decision"}}]
         candidate, created = register_scope_candidate(
             st, "http://x/#/other-page", source_page="Business", source_ref="p1",
-            evidence={"target_text":"消息通知", "href":"#/other-page", "kind":"anchor-link"})
+            evidence={"target_text":"Status Notice", "href":"#/other-page", "kind":"anchor-link"})
         self.assertTrue(created)
         self.assertEqual(candidate["scope_status"], "pending")
         self.assertEqual(candidate["scope_source"]["evidence"]["href"], "#/other-page")
@@ -1034,11 +1034,11 @@ class ProtoExplorationTests(unittest.TestCase):
         self.assertFalse(os.path.exists(out))
 
     def test_action_classification_and_sensitive_snapshot_redaction(self):
-        self.assertEqual(classify_action({"text": "保存配置", "tag": "button"}, "click"), "unknown-effect")
+        self.assertEqual(classify_action({"text": "Save settings", "tag": "button"}, "click"), "unknown-effect")
         self.assertEqual(classify_action({"text": "ordinary", "tag": "button"}, "click"), "unknown-effect")
         self.assertEqual(classify_action({"tag": "input", "type": "checkbox"}, "click"), "selection_candidate")
-        self.assertEqual(classify_action({"text": "选择页签", "tag": "div", "role": "tab"}, "click"), "selection_candidate")
-        self.assertEqual(classify_action({"text": "企业名称", "tag": "input"}, "fill"), "reversible_candidate")
+        self.assertEqual(classify_action({"text": "Select tab", "tag": "div", "role": "tab"}, "click"), "selection_candidate")
+        self.assertEqual(classify_action({"text": "Organization name", "tag": "input"}, "fill"), "reversible_candidate")
         self.assertIn("<redacted>", STATE_SNAPSHOT_JS)
         self.assertIn("x.redacted", STATE_RESTORE_JS)
         self.assertIn("[role=tab]", STATE_SNAPSHOT_JS)

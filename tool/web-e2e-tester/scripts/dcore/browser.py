@@ -167,9 +167,13 @@ def init_session(session_id, prefixes, browser_path_arg, start_url=None, hook_me
 
 
 def disconnect_session(playwright, browser, stop_capture=None):
-    """Release the connection even if an earlier cleanup step fails."""
-    for close in (stop_capture, browser.close if browser is not None else None,
-                  playwright.stop if playwright is not None else None):
+    """Release every Playwright CDP wrapper owned by this session, even after errors."""
+    extra = list(getattr(playwright, "_web_e2e_extra_browsers", []) or []) if playwright is not None else []
+    close_steps = [stop_capture]
+    close_steps.extend(item.close for item in extra if item is not None and item is not browser)
+    close_steps.append(browser.close if browser is not None else None)
+    close_steps.append(playwright.stop if playwright is not None else None)
+    for close in close_steps:
         if close is not None:
             try:
                 close()
@@ -306,6 +310,11 @@ def resolve_target_page(session_id, tab_handle=None):
                 else:
                     # 候选页不在 context.pages（新开 tab）：重连拿到其 page 对象
                     b2 = p.chromium.connect_over_cdp(f"http://127.0.0.1:{meta['port']}")
+                    extra = getattr(p, "_web_e2e_extra_browsers", None)
+                    if extra is None:
+                        extra = []
+                        p._web_e2e_extra_browsers = extra
+                    extra.append(b2)
                     for pg in get_authorized_pages(b2.contexts[0], meta["prefixes"]):
                         if pg.url.rstrip("/") == _cand:
                             target = pg
@@ -313,6 +322,7 @@ def resolve_target_page(session_id, tab_handle=None):
                             break
                     else:
                         b2.close()
+                        extra.remove(b2)
         except Exception:
             pass
 

@@ -43,11 +43,6 @@ def guarded_session(session_id: str, tab_handle: str = None, purpose: str = ""):
 
 def record_guarded_step(session_id: str, action: str, details: dict, purpose: str = ""):
     """向当前会话的 steps.jsonl 追加扩展/受控步骤记录，确保审计链路完整"""
-    step_data = {
-        "action": action,
-        "purpose": purpose,
-        "details": details,
-    }
     try:
         append_step(session_id, "main", action, json.dumps(details, ensure_ascii=False), details.get("page_url", ""), purpose=purpose)
     except Exception as e:

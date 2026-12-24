@@ -108,6 +108,20 @@ def _ps_windows(script, timeout=60):
     return (p.stdout or "") + (p.stderr or "")
 
 
+def _marker_matches(cmdline, markers):
+    import re
+    for marker in markers:
+        if not marker:
+            continue
+        value = str(marker)
+        if value.isdigit():
+            if re.search(rf"(?<!\d){re.escape(value)}(?!\d)", cmdline):
+                return True
+        elif value in cmdline:
+            return True
+    return False
+
+
 def _matching_processes(markers):
     """跨平台：返回命令行命中任一会话标记的进程 [{pid,name,cmdline}]。"""
     import re as _re, subprocess as _sp
@@ -116,10 +130,8 @@ def _matching_processes(markers):
         return []
     rows = []
     if os.name == "nt":
-        script = ("$re='%s'\n"
-                  "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -cmatch $re) } | "
-                  "ForEach-Object { \"{0}`t{1}`t{2}\" -f $_.ProcessId, $_.Name, (($_.CommandLine -replace '\\s+',' ')) }"
-                  ) % pattern
+        script = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | "
+                  "ForEach-Object { \"{0}`t{1}`t{2}\" -f $_.ProcessId, $_.Name, (($_.CommandLine -replace '\\s+',' ')) }")
         out = _ps_windows(script)
         for line in out.splitlines():
             parts = line.split("\t", 2)
@@ -139,7 +151,7 @@ def _matching_processes(markers):
                 continue  # 跳过自身 ps 查询行误报
             comm, _, args_part = rest.partition(" ")
             full = (comm + " " + args_part).strip()
-            if rx.search(full):
+            if _marker_matches(full, markers):
                 rows.append({"pid": int(pid_s), "name": os.path.basename(comm), "cmdline": full[:240]})
     return rows
 
@@ -172,14 +184,14 @@ def cmd_kill(args):
     name = ""
     if os.name == "nt":
         script = ("$p=Get-CimInstance Win32_Process -Filter \"ProcessId=%d\"; "
-                  "if($p){ \"{0}`t{1}\" -f $p.ProcessId, $p.CommandLine } else { 'MISSING' }") % args.pid
+                  "if($p){ \"{0}`t{1}`t{2}\" -f $p.ProcessId, $p.Name, $p.CommandLine } else { 'MISSING' }") % args.pid
         out = _ps_windows(script).strip()
         if not out or "MISSING" in out:
             print("ERROR: PID %d was not found" % args.pid)
             sys.exit(1)
-        parts = out.split("\t", 1)
-        name = parts[0].strip()
-        cmdline = parts[1] if len(parts) > 1 else ""
+        parts = out.split("\t", 2)
+        name = parts[1].strip() if len(parts) > 1 else ""
+        cmdline = parts[2] if len(parts) > 2 else (parts[1] if len(parts) > 1 else "")
     else:
         import subprocess as _sp
         p = _sp.run(["ps", "-ax", "-o", "pid=,comm=,args="], capture_output=True, text=True, errors="replace", timeout=30)
@@ -192,7 +204,7 @@ def cmd_kill(args):
         if not cmdline:
             print("ERROR: PID %d was not found" % args.pid)
             sys.exit(1)
-    if not any(m in cmdline for m in markers):
+    if not _marker_matches(cmdline, markers):
         print("ERROR: PID %d does not match the session markers; refusing to terminate it. cmdline=%s" % (args.pid, cmdline[:160]))
         sys.exit(1)
     if os.name == "nt":

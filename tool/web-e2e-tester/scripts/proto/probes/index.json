@@ -45,24 +45,6 @@
    "source": "seed",
    "created_at": 1792121303.4810767,
    "updated_at": 1792121542.5641026
-  },
-  {
-   "name": "batch-note-dom-scan",
-   "file": "batch-note-dom-scan.js",
-   "match": "dom-scan",
-   "desc": "定位批次徽标与页面批注按钮的DOM特征（yysjc详情原型排除规则用）",
-   "source": "field",
-   "created_at": 1794807945.4752214,
-   "updated_at": 1794807945.476133
-  },
-  {
-   "name": "ann-content-extract",
-   "file": "ann-content-extract.js",
-   "match": "dom-scan",
-   "desc": "提取页面批注抽屉正文",
-   "source": "field",
-   "created_at": 1794807983.8864245,
-   "updated_at": 1794807983.8867316
   }
  ]
 }

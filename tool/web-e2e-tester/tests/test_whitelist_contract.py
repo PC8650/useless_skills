@@ -22,6 +22,23 @@ class ScopeTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 browser.resolve_browser_executable(str(exe.with_name('missing.exe')))
 
+    def test_disconnect_session_closes_secondary_browser_wrappers_before_owner(self):
+        order=[]
+        stop=Mock(side_effect=lambda: order.append("capture"))
+        secondary=Mock(close=Mock(side_effect=lambda: order.append("secondary")))
+        primary=Mock(close=Mock(side_effect=lambda: order.append("primary")))
+        playwright=Mock(stop=Mock(side_effect=lambda: order.append("playwright")))
+        playwright._web_e2e_extra_browsers=[secondary]
+        browser.disconnect_session(playwright,primary,stop)
+        self.assertEqual(order,["capture","secondary","primary","playwright"])
+
+    def test_disconnect_session_continues_cleanup_when_secondary_close_fails(self):
+        secondary=Mock(); secondary.close.side_effect=RuntimeError("fixture")
+        primary=Mock(); playwright=Mock(); playwright._web_e2e_extra_browsers=[secondary]
+        browser.disconnect_session(playwright,primary)
+        primary.close.assert_called_once()
+        playwright.stop.assert_called_once()
+
     def test_origin_and_path_are_separate_scope_boundaries(self):
         scope = 'https://example.test/app'
         for allowed in ('https://example.test/app', 'https://example.test:443/app/orders?q=1',
