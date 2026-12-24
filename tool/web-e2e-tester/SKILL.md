@@ -1,7 +1,6 @@
 ---
 name: web-e2e-tester
-description: A privacy-conscious Web automation skill with two modes: E2E business testing and structured HTML prototype exploration.
-compatibility: Windows 10/11, macOS, Linux, Python >= 3.8
+description: A privacy-conscious Web automation skill with two modes - E2E business testing and structured HTML prototype exploration.
 ---
 
 # Web E2E 测试技能
