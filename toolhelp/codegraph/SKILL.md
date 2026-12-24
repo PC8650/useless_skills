@@ -1,8 +1,9 @@
 ---
 name: codegraph
-description: Query the CodeGraph knowledge graph to explore code architecture, trace call chains, assess change impact, and inspect or manage indexes via MCP and CLI.
+description: Query the CodeGraph knowledge graph (codegraph_explore MCP tool) to explore code architecture, trace call chains (callers/callees), assess change impact (blast radius), locate symbols/routers/interfaces, investigate bugs, or manage index status via the codegraph CLI.
 user-invocable: true
 ---
+
 # CodeGraph 使用指南
 
 [CodeGraph](https://github.com/colbymchenry/codegraph) 是面向代码分析的本地知识图谱工具。本指南适用 CLI 1.6.4；CLI 参数以执行环境的 `--help` 为准，查询结果规模依赖目标项目与索引状态。

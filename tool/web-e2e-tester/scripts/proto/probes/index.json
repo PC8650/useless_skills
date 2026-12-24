@@ -1,0 +1,68 @@
+{
+ "version": 1,
+ "probes": [
+  {
+   "name": "framework-hints",
+   "file": "framework-hints.js",
+   "match": "任意页面（技术实现线索初筛）",
+   "desc": "只读收集 runtime 标记、资源名、custom elements、属性和类名分布；仅供 LLM 选择后续探针，不作框架门槛、语义分类或完整性证明",
+   "source": "seed",
+   "created_at": 1793845626.0,
+   "updated_at": 1793845626.0
+  },
+  {
+   "name": "table-frozen-scroll",
+   "file": "table-frozen-scroll.js",
+   "match": "列表/表格容器（多列横滚+冻结列）",
+   "desc": "探测表格冻结列（几何区域+sticky 双信号）与横向滚动状态；适用于任意组件库的表格实现",
+   "source": "seed",
+   "created_at": 1792055999.984032,
+   "updated_at": 1792121542.4977405
+  },
+  {
+   "name": "select-options-generic",
+   "file": "select-options-generic.js",
+   "match": "下拉/菜单面板（展开中）",
+   "desc": "枚举展开中的选项面板（最大重复兄弟组，技术路径无关）；选项为原型预设样本，仅供样式判断",
+   "source": "seed",
+   "created_at": 1792056000.0102766,
+   "updated_at": 1792121542.5201235
+  },
+  {
+   "name": "container-scroll-scan",
+   "file": "container-scroll-scan.js",
+   "match": "任意页面（容器细节表现盘点）",
+   "desc": "全页可滚动容器清单（横向/纵向/双向，含页面级滚动），用于布局框架的滚动形态盘点",
+   "source": "seed",
+   "created_at": 1792056000.0388653,
+   "updated_at": 1792121542.5430994
+  },
+  {
+   "name": "compound-control-roles",
+   "file": "compound-control-roles.js",
+   "match": "任意复合控件（分页器/Tab/步骤条/筛选组/树/穿梭框等≥3 子角色的紧凑容器）",
+   "desc": "通用复合控件角色扫描（不锁组件库）：找到含 ≥3 个可交互子元素的紧凑容器，逐子元素抽 {tag, text, value, disabled, active, aria-*}；角色语义由 LLM 按上下文判断。适用于分页器/标签页/步骤条/筛选组/树/穿梭框/标签输入等所有复合控件",
+   "source": "seed",
+   "created_at": 1792121303.4810767,
+   "updated_at": 1792121542.5641026
+  },
+  {
+   "name": "batch-note-dom-scan",
+   "file": "batch-note-dom-scan.js",
+   "match": "dom-scan",
+   "desc": "定位批次徽标与页面批注按钮的DOM特征（yysjc详情原型排除规则用）",
+   "source": "field",
+   "created_at": 1794807945.4752214,
+   "updated_at": 1794807945.476133
+  },
+  {
+   "name": "ann-content-extract",
+   "file": "ann-content-extract.js",
+   "match": "dom-scan",
+   "desc": "提取页面批注抽屉正文",
+   "source": "field",
+   "created_at": 1794807983.8864245,
+   "updated_at": 1794807983.8867316
+  }
+ ]
+}
