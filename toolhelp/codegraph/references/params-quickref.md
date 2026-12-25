@@ -1,6 +1,6 @@
 # CodeGraph 参数速查
 
-> 适用于 CLI 1.6.4 与 `codegraph_explore` MCP schema。详细工作流程见 `usage-guide.md`；已知参数陷阱见 `pitfalls.md`；项目相关行为边界见 `measurements.md`。
+> 适用于 CLI 1.6.7 与当前 `codegraph_explore` MCP schema。详细工作流程见 `usage-guide.md`；已知参数陷阱见 `pitfalls.md`；项目相关行为边界见 `measurements.md`。使用其他版本/宿主需校准。
 
 ## 0. 查询收窄顺序
 
@@ -10,9 +10,9 @@
 |:---|:---|:---|:---|
 | 1 | 精确 query | `explore`、`query`；提供准确符号名、文件名或 route | 泛词会匹配多个定义；文件名通常比泛化描述更容易定位，但实际结果依代码库而变 |
 | 2 | 定义/路径限定 | 符号查询用 `-f/--file`；项目边界用 `-p/--path` 或对应命令的位置路径 | `-f` 未匹配时部分符号命令会回退到全部定义，需检查 warning |
-| 3 | 分解任务 | 将宽流程拆为入口、单个符号关系、契约和下游实现等子查询 | 比在一次查询中塞入很多泛主题更容易核对结果范围 |
+| 3 | 分解任务 | 将宽流程拆成入口、符号关系、边界契约和下游实现等可核验子查询 | 一次只放一个主要目标或少量相关符号 |
 | 4 | 结果列表/图深度 | `--limit`、`--depth`、`--max-nodes` | 每个选项只控制其命令定义的范围；不保证整个响应按比例缩小 |
-| 5 | 源码文件数 | MCP `maxFiles` 或 CLI `--max-files` | `maxFiles` 可能改变入选文件集合，输出大小不保证单调变化；不作为首选收窄手段 |
+| 5 | 源码文件数 | MCP `maxFiles` 或 CLI `--max-files` | 参数改变入选文件集合；宽查询响应大小非单调。精确 query 优先 |
 
 ## 1. MCP `codegraph_explore`
 
@@ -20,9 +20,9 @@
 |:---|:---|:---|
 | `query: string` | 必填 | 符号名、文件名、route 或自然语言描述。精确目标优先 |
 | `projectPath: string` | 必填 | 目标仓库的绝对路径；根目录或子目录均可向上解析最近的 `.codegraph/`。未索引父目录不会向下查找子项目 |
-| `maxFiles?: number` | 可选 | 限制响应中提供源码的文件数。当前 schema 声明默认值按索引规模分档：少于 150 个文件为 4，少于 500 个为 5，其余为 8；以实际挂载 schema 为准 |
+| `maxFiles?: number` | schema 描述可选；本次调用记录均显式提供 | 控制源码候选范围，不保证返回数量等于设定值。说明档位 4/5/8 仅是声明；省略字段默认值未测。实测 0/1/2/3/8/12/25、负数、小数 0.5/2.9；候选数依 query 变化。非数字、null 与服务端硬上限未测。
 
-每次查询应确认实际挂载的工具名和 schema。工具名可能由宿主包装；调用语法由宿主提供，不要套用某个 SDK 示例。当前 CodeGraph MCP 以 `codegraph_explore` 提供综合探索；若宿主工具清单不同，以实际清单为准。
+每次查询确认实际工具名与 schema。已校准样本中，`maxFiles` 设定 1/2/8/12/20 的候选返回数分别可为 1/8/9/15（另一个精确 query 设 2 只返回 1）；同一数字在不同 query 下不对应固定返回量。宽查询总响应会由候选文件/符号与工具/宿主截断共同决定。
 
 ## 2. CLI 查询参数
 
@@ -56,29 +56,29 @@
 | `index [path]` | 从头重建；`-q` 静默；`-v` 详细输出；`-f` 是根路径保护覆盖，不是重建开关 | 重建索引 |
 | `uninit [path]` | 移除项目索引；`-f` 跳过确认 | 删除 `.codegraph/` |
 | `unlock [path]` | 移除阻塞索引的陈旧锁 | 只在发现陈旧锁时删除锁文件；无陈旧锁时无操作 |
-| `telemetry [status\|on\|off]` | 查看或设置遥测 | 遵循主文件遥测前置步骤；关闭会清除未发送缓冲 |
+| `telemetry [status\|on\|off]` | 查看或设置遥测 | CLI `off` 保存偏好并清除未发送缓冲；MCP 服务进程需单独按当前版本支持的方式设置遥测关闭项并重载。CLI 状态不能替代 MCP 状态观察 |
 | `daemon` / `daemons` | 交互管理后台 daemon | 可能停止所选进程 |
 | `upgrade [version]` | 更新 CLI；`--check` 检查更新；`-f` 强制重装 | 检查会联网；安装/重装会修改 CLI |
-| `install` | 配置 MCP server；`-t` 目标、`-l` 位置、`-i` 同时索引当前项目、`--refresh` 重写先前安装；`--print-config <id>` 只打印配置 | 通常改 Agent 配置；`-i` 也会写索引 |
-| `uninstall` | 移除 Agent 配置；`--keep-cli` 保留 CLI | 修改 Agent 配置 |
+| `install` | 将 MCP 服务配置接入宿主 | `-t` 目标、`-l` 位置、`-i` 同时索引当前目录、`--refresh` 重写既有配置；`--print-config <id>` 只打印配置 | 通常改宿主配置；`-i` 也会写索引 |
+| `uninstall` | 移除 MCP 配置；`--keep-cli` 保留 CLI | 修改宿主配置 |
 | `version` / `--version` | 显示版本 | 只读 |
 | `help [command]` / `--help` | 显示帮助 | 只读 |
 
 ## 4. 参数共性与注意事项
 
-- **`-f` 不是通用含义**：callers/callees/impact/node/implementations 为 file；affected 为 filter；context 为 format；init/index/uninit 各自另有运维语义。
-- **文件限定可能回退**：符号命令的 `-f` 未匹配时可能 warning 并显示全部定义；核对 warning 和目标文件。
+- **`-f` 不是通用含义**：callers/callees/impact/node/implementations 为 `--file`；affected 为 `--filter`；context 为 `--format`；init/index/uninit 各有自己的运维含义。
+- **文件限定可能回退**：符号命令的 `-f/--file` 未匹配时可能 warning 并显示全部定义；核对 warning 和目标文件。
 - **affected 路径有两组**：`-p/--path` 指项目根，`[files...]`/`--stdin` 指 changed files；`-f/--filter` 是测试 glob。
-- **深度和结果数依图结构而异**：`affected --depth` 的 0/负值会得到 0 个测试结果，但不保证遍历节点数为 0；判断漏测时同时查看遍历计数和测试结果。
-- **输出规模依内容**：文件数、定义数、图边数和源码长度随项目变化；`--limit`、`maxFiles`、`max-nodes` 只限制各自定义的对象，不保证整体响应同比例缩小。
+- **深度/数量异常值并不统一**：query limit 0/-1 为空且 exit 0、非数字报错；callers limit 负值可能增大输出、非数字静默回默认；impact depth 0/-1 回显 1、非数字回显 null；implementations depth 0/7 夹到合法边界，非数字回直接层级。context 非正 max-nodes 报错。应分别使用合法值并核对返回字段。
+- **`maxFiles` 的声明与运行结果要分开**：schema 描述可选及默认档位，但本会话请求均显式携带该字段，未直接测得省略默认值。数值代表候选/响应范围，不保证实际返回文件数等于数值；不同 query 可少于数值，宽查询输出还可能被工具或宿主截断。
 - **`--json` 不通用**：当前 CLI help 为 query/callers/callees/impact/implementations/affected/files/status/cycles 声明 JSON 选项；explore/node/context 分别使用自然文本、文件模式参数或 `--format json`。
 - **`files` 输出视图不同**：`--max-depth` 仅限 tree；flat/grouped 可能输出完整条目，`--no-metadata` 仅隐藏元数据。
 
 ## 5. 跨版本核对
 
-使用不同 CLI 版本或不同 MCP schema 时：
+使用其他 CLI 版本或不同 MCP schema 时：
 
 1. 先核对版本和当前 `--help`/MCP schema，不根据旧参数表猜测。
-2. 区分帮助声明的参数形状/默认值与实际运行行为。
-3. 对会写索引、改 Agent 配置、联网、启停进程或删除内容的核对，先说明具体副作用并取得该操作决定。
+2. 区分帮助/schema 声明的参数形状、默认值与实际运行行为；若调用界面和 schema 描述不一致，记录差异，不伪称验证了默认值。
+3. 对会写索引、修改宿主配置、联网、启停进程或删除内容的核对，先说明具体副作用并取得该操作决定。
 4. 不同项目规模、代码快照和索引版本产生的结果数量/输出大小不可直接用来归因版本差异；对比须控制相同代码与索引条件。

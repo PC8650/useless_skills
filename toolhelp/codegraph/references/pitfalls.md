@@ -1,6 +1,6 @@
 # CodeGraph 参数注意事项（P1–P12）
 
-> 适用于 CodeGraph CLI 1.6.4。参数说明以命令帮助为准；项目相关结果数量和体积取决于目标代码库与索引状态。
+> 适用于 CodeGraph CLI 1.6.7。参数说明以命令帮助为准；项目相关结果数量和体积取决于目标代码库与索引状态。
 
 ## 症状索引
 
@@ -19,8 +19,9 @@
 ## P1 · `query --kind` 空结果不等于参数验证
 
 - **影响参数**：`query --kind`。
-- help 将 kind 描述为节点类型，但不列出完整枚举。未知 kind 可返回空结果而不报错；Java 查询中 `bogus`、`func`、`function` 都返回空，`method` 能命中方法。
-- 按目标语言和目标节点的实际 kind 查询。空结果不能单独证明符号不存在或 kind 有效。
+- help 将 kind 描述为节点类型，但不列出完整枚举。合法 kind 与 `--limit` 组合返回相应 JSON；未知 kind 可返回空数组且退出码 0，不能视为严格输入校验。
+- 已实测 `--limit 0` 和 `--limit -1` 返回空/截断提示且 exit 0；非数字 limit 报 datatype mismatch、exit 1。
+- 空数组/零结果可能来自 kind、符号名、索引或参数，必须改变一个变量逐项排查。
 
 ## P2 · `-f` 含义因命令而异
 
@@ -35,39 +36,39 @@
 
 ## P3 · `callers/callees --limit` 不是定义总数限制
 
-help 将 `--limit` 定义为每个 definition 的最大关联结果数，并注明 JSON union 也受限制。多 definition 查询中，调整 limit 不会移除定义，只限制每个定义的关联列表。实际返回体积取决于定义数量和关联关系数量。
+- **`callers/callees --limit` 不限制定义总数。** help 描述每个 definition 的关联数量；实测 0 仍返回定义结构，-1 反而产生远大于 0 的输出；非数字值可能静默回到默认量。`impact --depth` 的 0/-1 回显 1，坏字符串回显 `null` 且 exit 0。只使用合法正值，并检查 JSON 的 depth/definition/关联数量。
 
 ## P4 · 文件限定符未命中可能展示全部定义
 
-`callers/callees/impact/implementations` 的 help 说明 `-f` 无匹配时会显示全部定义并附说明；callers 查询验证了该行为且输出 warning。检查文件路径或后缀确实匹配，再解释结果数量。
+已实测 callers、callees、implementations 的未匹配 `--file` 会 warning 并回退到全部定义；impact 的帮助也声明此行为，但本次未单独实测 impact miss。结果变多可能是回退，不是查询更准确。必须检查 warning、定义路径和符号重载数量。
 
 ## P5 · `affected --filter` 的匹配行为
 
-help 将 filter 描述为用于筛选“counts as tests”的文件。glob 命中 changed file 本身时，该文件会出现在 `affectedTests` 中，且 `totalDependentsTraversed` 为 0。使用具体测试 glob，并检查 JSON 的 `changedFiles`、`affectedTests`、`totalDependentsTraversed`，不将 changed file 本身误当成测试结果。
+help 将 filter 描述为筛选测试文件。已测的一个 query 中，glob 命中 changed file 本身时该源文件被列为 `affectedTests`，`totalDependentsTraversed=0`；该组合有实际异常风险。位置文件与 stdin 可同时产生多条 `changedFiles`。不要将该单样本推断为所有 glob/path 都如此；分别核对 `changedFiles`、`affectedTests` 和 traversed。
 
 ## P6 · `affected --depth` 影响遍历范围
 
-help 默认 depth 为 5，定义为最大依赖遍历深度。0 和负数会得到 0 个测试结果，但不保证依赖遍历节点数为 0；正整数增加可达遍历范围。测试文件命中数取决于项目结构，默认深度是否漏报不能脱离目标代码库判断。疑似漏报时用多个正整数深度比较，并核对依赖路径。
+help 默认 depth 为 5。当前样本里 0、-1 与非数字 depth 均未报错，返回结构显示 0 个 `affectedTests`、`totalDependentsTraversed=0`；这只是一个 source-file 查询观察，不能据此断言全图行为。合法深度应比较多个值并核对路径；invalid depth 标为未定义/未确认。
 
-## P7 · `maxFiles` 不能保证输出体积单调
+## P7 · `maxFiles` 不是返回文件数保证，也无单调字节关系
 
-MCP schema 默认按索引规模分档：少于 150 个文件为 4，少于 500 个为 5，其余为 8；CLI help 未声明默认值，传 0 在已验证查询中等同省略参数。宽查询的输出大小可能随参数值非单调变化；精确单文件查询不能确认截断边界或固定硬上限。不同代码库、源码长度和工具输出结构都会影响结果。先精确化 query，再把 `maxFiles` 作为辅助限制。
+MCP schema 说明默认档位 4/5/8，但本次请求记录均显式提供 `maxFiles`；省略默认值未测。整数 0/1/2/3/8/12/25、负值和小数 0.5/2.9 已有实际请求。候选数受 query 影响、可能低于参数；宽 query maxFiles=25 的展示层出现截断警告，因此不能推断服务端总候选数或硬上限。非数字/字符串/null 不符合 MCP schema number 类型，本次未提交，不能推断服务端错误行为。CLI 与 MCP 必须分开校准。
 
 ## P8 · 无范围 `files` 可能产生大量输出
 
-输出文件数和体积依赖项目规模。限制结构时使用默认 tree 格式加 `--max-depth N`，或指定 `--filter`/`--pattern`；不要在大型项目中无范围枚举。
+输出量取决于 project/filter/pattern。一个大型索引无范围 JSON 实测 6,811 个文件记录、约 1.58M stdout 字符；限定子树 JSON 为 96 条、约 20.8K 字符。工具层/聊天层仍可能截断；CLI exit 0 不证明最终呈现完整。宽列表优先收窄范围并记录记录数、字节/字符、stdout/stderr、截断标记。
 
 ## P9 · `files --max-depth` 只适用于 tree
 
-help 将 max-depth 限定为 tree 格式。flat/grouped 不应依赖 max-depth 做目录深度限制。需要深度收窄时使用 tree。
+help 将 max-depth 限定为 tree。flat/grouped/package 不应依赖 max-depth 做深度收窄，但 filter/pattern 仍有效。无效 format 在已测调用中退回默认 tree 且 exit 0；先看输出头和 record 数确认实际 view。
 
 ## P10 · `node` 的范围选项仅供文件模式
 
-help 将 `--offset`、`--limit`、`--symbols-only` 定义为文件模式选项。查看文件区段时使用 `node --file <path>`，再加所需选项。
+help 将 `--offset`、`--limit`、`--symbols-only` 定义为文件模式选项。符号模式组合这些参数不会转成文件模式。文件模式中 offset 0、负数和非数字均观察为从开头读取；limit 0/负数取消行数限制；越界 offset 仅返回提示且 exit 0。始终用合法的正 offset/limit 并核对首末行。
 
 ## P11 · `node --file` 路径必须作为选项值
 
-正确形式：`node --file <path> --symbols-only`。不要把文件路径作为位置参数后又省略 `--file` 的值。分段形式为 `node --file <path> --offset N --limit M`。
+正确形式：`node --file <path> --symbols-only`。路径必须作为 `--file` 的值；文件模式配 `--offset N --limit M`。路径或数值类型错误可能静默回退到文件开头或全文件，需验证返回行范围而不是只检查退出码。
 
 ## P12 · 项目路径传参形式不统一
 
