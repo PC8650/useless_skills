@@ -5,6 +5,7 @@
 var IS_WINDOWS = typeof WScript !== 'undefined';
 var SEP = IS_WINDOWS ? '\\' : '/';
 var BLOCK_SIZE = 1048576;
+var MAGIC_BYTES = 16;
 var WINDOW_SIZE = 4096;
 var MIN_ENTROPY_WINDOW = 512;
 var MAX_FILE_BYTES = 32 * BLOCK_SIZE;
@@ -150,8 +151,9 @@ function eachChild(path, visit) {
   } finally { pool.drain; }
 }
 
-// Foundation's Base64 is only a byte transport across the JXA bridge. We do
-// not decode Base64 supplied by the target, build a DOM, or call a parser.
+// The native adapters generate Base64 only to transport raw bytes across
+// their bridges. The target is never loaded into a document parser, and
+// any Base64 inside its content remains ordinary input bytes.
 var base64Map = [];
 var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 for (var mapIndex = 0; mapIndex < alphabet.length; mapIndex++) base64Map[alphabet.charCodeAt(mapIndex)] = mapIndex;
@@ -174,20 +176,37 @@ function bridgeBytes(text, size) {
 
 function openReader(path, size) {
   if (IS_WINDOWS) {
-    var stream = new ActiveXObject('ADODB.Stream'), opened = false;
+    var stream = new ActiveXObject('ADODB.Stream'), opened = false, doc = null, node = null;
     try {
       stream.Type = 1; stream.Open(); opened = true;
       // The caller checks the per-file and batch budgets before this method.
       // ADO may buffer the whole file; this is not an OS memory sandbox.
       stream.LoadFromFile(path);
       if (Number(stream.Size) !== size) throw new Error('file size changed before read');
+      // ADO returns a byte SAFEARRAY, which VBArray cannot reliably unpack.
+      // Use a detached, typed node as a byte encoder, never as an XML parser.
+      doc = new ActiveXObject('MSXML2.DOMDocument.6.0');
+      doc.resolveExternals = false;
+      doc.validateOnParse = false;
+      doc.setProperty('ProhibitDTD', true);
+      node = doc.createElement('bytes');
+      node.dataType = 'bin.base64';
+      doc = null;
       return {
-        read: function (count) { return stream.EOS ? [] : new VBArray(stream.Read(count)).toArray(); },
-        close: function () { try { stream.Close(); } finally { stream = null; } }
+        read: function (count) {
+          if (stream.EOS) return [];
+          var start = Number(stream.Position), raw = stream.Read(count);
+          var n = Number(stream.Position) - start;
+          if (!isFinite(n) || n < 0 || n > count || n !== Math.floor(n)) throw new Error('invalid byte count');
+          if (!n) return [];
+          node.nodeTypedValue = raw;
+          return bridgeBytes(String(node.text).replace(/[\t\r\n ]/g, ''), n);
+        },
+        close: function () { try { stream.Close(); } finally { node = null; stream = null; } }
       };
     } catch (e) {
       if (opened) { try { stream.Close(); } catch (closeError) { /* still fail closed */ } }
-      stream = null;
+      node = null; doc = null; stream = null;
       throw e;
     }
   }
@@ -219,7 +238,7 @@ for (var logIndex = 1; logIndex < logCounts.length; logIndex++) logCounts[logInd
 
 function newScan() {
   return {
-    total: 0, blocks: 0, hist: zeros(256), winHist: zeros(256), winBytes: 0, winUnits: 0, winControls: 0, winFormat: 0,
+    total: 0, blocks: 0, magic: '-', hist: zeros(256), winHist: zeros(256), winBytes: 0, winUnits: 0, winControls: 0, winFormat: 0,
     windowWeight: 0, windowMean: 0, windowM2: 0, peakEntropy: 0, localControl: false, localFormat: false,
     encoding: 'utf8', utfBad: false, need: 0, cp: 0, lo: 0x80, hi: 0xbf, firstByte: -1, highSurrogate: -1,
     units: 0, nul: 0, controls: 0, format: 0, bidi: 0, gbkPending: false, gbkBad: false, gbkPairs: 0
@@ -245,9 +264,16 @@ function finishWindow(s, length, units, controls, format) {
 }
 
 function observe(s, bytes) {
-  var skip = 0, i, b, point, unit;
+  var skip = 0, i, b, point, unit, prefix;
   // The reader supplies a full first block (or the entire short file).
   if (!s.blocks) {
+    // Offset zero, before BOM handling. Report raw bytes as hex, not a
+    // matched signature; never decode the prefix as text or reopen the file.
+    prefix = '';
+    for (i = 0; i < Math.min(MAGIC_BYTES, bytes.length); i++) {
+      prefix += ('0' + bytes[i].toString(16)).slice(-2);
+    }
+    s.magic = prefix || '-';
     if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) { s.encoding = 'utf8-bom'; skip = 3; }
     else if (bytes[0] === 0xff && bytes[1] === 0xfe) { s.encoding = 'utf16le'; skip = 2; }
     else if (bytes[0] === 0xfe && bytes[1] === 0xff) { s.encoding = 'utf16be'; skip = 2; }
@@ -435,7 +461,7 @@ function partialCoverage(done, size) {
 }
 
 function denyRow(path, info, size, sample) {
-  return [path, extOf(path), sizeCell(size), '-', '-', info.code, '-', sample ? sample.blocks : '-',
+  return [path, extOf(path), '-', sizeCell(size), '-', '-', info.code, '-', sample ? sample.blocks : '-',
     sample ? partialCoverage(sample.total, size) : '-', '-', 'DENY', info.status];
 }
 
@@ -451,7 +477,7 @@ function analyze(entry, budget) {
   var result = scanFull(entry.spec, info);
   if (result.issue) return denyRow(path, stopped(result.issue, 'error'), size, result.state);
   var m = measure(result.state);
-  return [path, extOf(path), sizeCell(size), m.type, m.encoding, m.dossier, m.entropy, result.state.blocks,
+  return [path, extOf(path), result.state.magic, sizeCell(size), m.type, m.encoding, m.dossier, m.entropy, result.state.blocks,
     '100.0%', m.score, m.flag, 'scanned'];
 }
 
@@ -468,7 +494,7 @@ function run(args) {
   var batch = { entries: [], visited: 0, stop: false, notes: [], noted: {} };
   var budget = { left: MAX_BATCH_BYTES }, i, path, row, j;
   var candidate = 0, review = 0, deny = 0, skipped = 0, error = 0;
-  var out = ['file\text\tsize\ttype\tencoding\tdossier\tentropy\tblocks\tcoverage\tscore\tflag\tstatus'];
+  var out = ['file\text\tmagic\tsize\ttype\tencoding\tdossier\tentropy\tblocks\tcoverage\tscore\tflag\tstatus'];
   if (args.length > MAX_FILES) remember(batch, 'input path limit');
   for (i = 0; i < Math.min(args.length, MAX_FILES) && !batch.stop; i++) {
     path = String(args[i]);
@@ -477,15 +503,15 @@ function run(args) {
   }
   for (i = 0; i < batch.entries.length; i++) {
     row = analyze(batch.entries[i], budget);
-    if (row[11] === 'error') error++;
-    else if (row[11] === 'skipped') skipped++;
-    else if (row[10] === 'TEXT-CANDIDATE') candidate++;
-    else if (row[10] === 'REVIEW') review++;
+    if (row[12] === 'error') error++;
+    else if (row[12] === 'skipped') skipped++;
+    else if (row[11] === 'TEXT-CANDIDATE') candidate++;
+    else if (row[11] === 'REVIEW') review++;
     else deny++;
     for (j = 0; j < row.length; j++) row[j] = escapedCell(row[j]);
     out.push(row.join('\t'));
   }
-  out.push('legend: TSV; escaped path metadata; size=KiB (shown as KB); entropy=bits/byte; score=readability, not a safety verdict');
+  out.push('legend: TSV; escaped path metadata; size=KiB (shown as KB); entropy=bits/byte; score=readability, not a safety verdict; magic=first up to 16 raw bytes in hex, not format identification');
   out.push('===== SUMMARY =====');
   out.push('files: ' + batch.entries.length + ' | candidate: ' + candidate + ' | review: ' + review + ' | deny: ' + deny + ' | skipped: ' + skipped + ' | error: ' + error);
   if (batch.notes.length) out.push('note: enumeration truncated (' + batch.notes.join(', ') + ')');

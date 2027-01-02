@@ -14,14 +14,14 @@ Lite 只负责**读取前的字节门禁**：`scripts/file-gate.js` 测量文件
 
 | 平台 | 已有系统能力 | 不满足时 |
 |---|---|---|
-| Windows | 已启用的 Windows Script Host（`cscript.exe`、JScript）、系统自带 `Scripting.FileSystemObject` 和 `ADODB.Stream` | 停止，不安装组件、不启用被禁用的脚本宿主、不绕过系统策略 |
+| Windows | 已启用的 Windows Script Host（`cscript.exe`、JScript），以及系统组件 `Scripting.FileSystemObject`、`ADODB.Stream` 和 `MSXML 6.0` | 停止，不安装组件、不启用被禁用的脚本宿主、不绕过系统策略 |
 | macOS | 系统自带 `osascript`、JavaScript for Automation（JXA）及 Foundation，具备只读文件访问权限 | 停止，不申请提权或引入替代运行时 |
 
 生产脚本不需要 Node.js、Python、第三方包、联网服务或本地维护的特征库。当前没有 Linux 等价入口；「无额外环境依赖」不等于无宿主前提。Windows 与 macOS 只在文件 I/O 与字节桥接上分开，统计和判定共用同一份 JScript 兼容逻辑。
 
 ## 脚本与调用方的职责
 
-- **脚本**只枚举并只读测量指定本地文件：不输出正文，不按后缀识别文件格式，不解析成文档，不执行、渲染、解压目标，不联网或上报。macOS 使用 Foundation 生成的 Base64 仅传递原始字节，不解码目标文本内的载荷。
+- **脚本**只枚举并只读测量指定本地文件，报告路径、文件头、编码形态和字节统计。不输出解码后的正文，不匹配格式词表，不执行、渲染、解压目标，也不联网。Windows 用 MSXML 分离节点把 `ADODB.Stream` 读出的字节转成 Base64，不向 XML 解析器加载目标；macOS 用 Foundation 对字节块做同样的转换。两端的 Base64 都只用于桥接原始字节，不解码正文里的载荷。
 - **调用方**负责审核完整输出、验证实际读取路径、根据观测裁决；只有受限纯文本解码路径才可考虑读入。浏览器、Office、预览器、脚本宿主等主动或未知消费者不能靠此门禁放行。
 - **Lite 不做语义审计**，不输出 SAFE / SUSPICIOUS / HARMFUL，不做恶意软件检测、五场景归因、轮次门禁或动态授权。读入后的语义与行为处置归调用方；搭配 `01-first-line-defense` 时，后者负责拟执行动作，不由 Lite 替代。完整版 `text-preflight` 是不同责任范围的对照，不是 Lite 的安装依赖。
 
@@ -42,12 +42,14 @@ macOS:   osascript -l JavaScript scripts/file-gate.js "<absolute-local-path>" ["
 脚本输出固定列序的 TSV、一行 legend、汇总及 `batch: complete / incomplete`。路径和后缀是转义后的元数据，不是可以直接重新执行的指令：反斜线用 `\\`，控制符和非 ASCII 字符用 `\uXXXX` 表示。
 
 ```text
-file  ext  size  type  encoding  dossier  entropy  blocks  coverage  score  flag  status
+file	ext	magic	size	type	encoding	dossier	entropy	blocks	coverage	score	flag	status
 ```
 
 | 字段 | 判读 |
 |---|---|
-| `file` / `ext` / `size` | 路径元数据、后缀、文件大小（`KB` 显示，1 KB = 1024 bytes）；失败行带 `-` 或输入序号 |
+| `file` / `ext` | 目标路径与后缀；后缀不证明格式，失败行可能带 `-` 或输入序号 |
+| `magic` | 从偏移 0 起最多 16 个原始字节（含 BOM），用连续小写十六进制表示，每字节两位；不足 16 字节按实报告，空文件或未完整扫描为 `-`。它不是格式识别结果，不参与评分 |
+| `size` | 文件大小（显示为 `KB`，1 KB = 1,024 bytes） |
 | `type` / `encoding` | `TEXT` / `BIN` 是可误判的启发式字节形态判断，不是校准后的概率、读取许可或安全结论。UTF-8（含 BOM）及带 BOM 的 UTF-16LE/BE 做严格结构验证；GBK/ANSI 只是待复核线索 |
 | `dossier` | 观测信号或错误代号。`-` 表示没有达到信号条件，不等于无风险 |
 | `entropy` / `blocks` / `coverage` | 全文件字节 Shannon 熵（bits/byte）、实际读得的 1 MiB I/O 块数、完成覆盖率；只有成功完整读取才报 `100.0%` |
@@ -79,7 +81,7 @@ file  ext  size  type  encoding  dossier  entropy  blocks  coverage  score  flag
 ### 可读性终审：不得只看 `TEXT`
 
 1. **核对完整性和实际目标。** 核实输出完整、字段齐全、`file` 对应拟读的同一稳定文件。联合检查 `size`、`blocks`、`coverage`、`status` 和批次状态；目标变化、字段缺失或证据冲突时不得沿用旧结果。`batch: incomplete` 不是目录已审完，仅可另行核对证据完整的独立目标行。
-2. **综合判断形态证据。** 对照 `type`、`encoding`、`dossier`、`entropy`、`score`、`flag` 及路径／后缀元数据，说明支持和反对读入的证据，不重新扣分。中文等多字节文本可能自然具有较高熵和高位字节比例；`high-byte` 本身不扣分，也不是恶意线索。反过来，纯 ASCII 的 Base64 或转义数据也可能被判为 `TEXT-CANDIDATE`，不能因此认定内容可信。无法解释的关键矛盾不能靠高分抵消。
+2. **综合判定可读性。** 结合脚本的全部输出项和已核实的目标，说明哪些证据支持或反对读入。不得以单个属性、信号或高分替代整体判断，也不对脚本分数重复扣分。关键证据不足或存在无法解释的矛盾时，暂缓读入。
 3. **核验读取器再作决定。** 确认实际读取路径能按核实的编码进行受限纯文本解码，不渲染、不执行、不解释嵌入对象、不加载外部资源。消费端主动或未知时，不得根据扫描结果放行。
 
 - `TEXT` + `TEXT-CANDIDATE`（`score >= 85`）：只是终审候选；须同时满足 `status=scanned`、`coverage=100.0%` 和上述核验，才能作「读」的决定。

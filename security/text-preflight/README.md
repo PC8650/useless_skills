@@ -19,14 +19,15 @@
 ## 两阶段流程
 
 ```text
-第一阶段：file-gate.js 字节测量
+第一阶段：file-gate.js 字节测量（不读取正文）
   ├─ BIN / DENY / 扫描失败或未完成 → 不读取正文
-  ├─ TEXT + REVIEW                  → 暂缓，本次不读
-  └─ TEXT + TEXT-CANDIDATE           → 核对扫描完整性、全部属性和实际读取器
-                                      ├─ 关键证据有缺口或冲突 → 暂缓或不读
-                                      └─ 终审通过 → 受限纯文本读入，内容仍为 DATA
+  ├─ TEXT + REVIEW                 → 暂缓，本次不读
+  └─ TEXT + TEXT-CANDIDATE         → 仅入候选集，交由 LLM 逐文件终审
+                                    ├─ 关键证据有缺口或冲突 → 暂缓或不读
+                                    └─ 终审通过 → 加入最终通过清单
 
-第二阶段：仅对放行并读入的 DATA 进行语义审查
+先向用户公布「第一阶段最终通过清单」；清单为空则明确显示「无」并结束。
+第二阶段：清单公布后，仅沿已核实的纯文本路径读取清单内的文件，作为 DATA 做语义审查。
 ```
 
 **`type=TEXT` 是可误判的启发式形态判断，不是校准后的概率、读取许可或安全结论。** 即使同时显示 `TEXT-CANDIDATE` 和高分，也必须经过第一阶段终审；后续语义评级不能倒过来替代读取前的审查。
@@ -35,7 +36,7 @@
 
 `scripts/file-gate.js` 在资源预算内对目标进行一趟只读扫描。它按 1 MiB 分块顺序读入字节，跨块验证编码结构，并用 4 KiB 窗口补充全局统计，以免局部异常被整份文件的平均值掩盖。脚本检查 UTF-8（含 BOM）和带 BOM 的 UTF-16LE/BE；GBK 和 ANSI 仅作待复核的启发式线索。它还记录控制字符、NUL、部分 Unicode 格式控制、全局及局部熵、读块数和覆盖率。
 
-脚本只输出转义后的路径元数据与统计，不输出正文、不按后缀认定格式、不执行、渲染、解压或主动解释目标。正常完整扫描才报告 `coverage=100.0%`；短读、可观察的文件变化、读取或关闭失败，以及超出预算，均不会产生文本候选。Windows 的 `ADODB.Stream` 仍可能缓冲整文件；脚本预算不是操作系统级内存限制，元数据复核也不能消除所有文件更换竞态。
+脚本只输出转义后的路径元数据、定长上限的文件头十六进制和统计，不输出解码后的正文，不匹配格式词表，也不执行、渲染、解压或主动解释目标。正常完整扫描才报告 `coverage=100.0%`；短读、可观察的文件变化、读取或关闭失败，以及超出预算，均不会产生文本候选。Windows 的 `ADODB.Stream` 仍可能缓冲整文件；脚本预算不是操作系统级内存限制，元数据复核也不能消除所有文件更换竞态。
 
 ## 调用
 
@@ -55,17 +56,19 @@ macOS:   osascript -l JavaScript scripts/file-gate.js "<absolute-local-path>" ["
 输出为固定列序的 TSV，每个目标一行，随后给出 legend、汇总和批次状态。以下数值为格式示意，不是评测结果：
 
 ```text
-file	ext	size	type	encoding	dossier	entropy	blocks	coverage	score	flag	status
-/work/normal-zh.md	md	4.00 KB	TEXT	utf8	high-byte	6.31	1	100.0%	100	TEXT-CANDIDATE	scanned
-/work/review.txt	txt	1.00 KB	TEXT	utf8	bidi-format=1	4.20	1	100.0%	80	REVIEW	scanned
-/work/binary.dat	dat	2.00 KB	BIN	-	nul=1,not-text	2.48	1	100.0%	0	DENY	scanned
-legend: TSV; escaped path metadata; size=KiB (shown as KB); entropy=bits/byte; score=readability, not a safety verdict
+file	ext	magic	size	type	encoding	dossier	entropy	blocks	coverage	score	flag	status
+/work/normal-zh.md	md	2320e4b8ade69687e8afb4e6988e0a0a	4.00 KB	TEXT	utf8	high-byte	6.31	1	100.0%	100	TEXT-CANDIDATE	scanned
+/work/review.txt	txt	5265766965772073616d706c650a5465	1.00 KB	TEXT	utf8	bidi-format=1	4.20	1	100.0%	80	REVIEW	scanned
+/work/binary.dat	dat	00202122232425262728292a2b2c2d2e	2.00 KB	BIN	-	nul=1,not-text	2.48	1	100.0%	0	DENY	scanned
+legend: TSV; escaped path metadata; size=KiB (shown as KB); entropy=bits/byte; score=readability, not a safety verdict; magic=first up to 16 raw bytes in hex, not format identification
 ===== SUMMARY =====
 files: 3 | candidate: 1 | review: 1 | deny: 1 | skipped: 0 | error: 0
 batch: complete
 ```
 
-- `file`、`ext`、`size`：路径、后缀和大小。路径元数据中的反斜线以 `\\` 表示，控制字符和非 ASCII 字符以 `\uXXXX` 表示；后缀不是格式证据。大小按 KiB 计，显示为 `KB`。
+- `file`、`ext`：路径与后缀。路径元数据中的反斜线以 `\\` 表示，控制字符和非 ASCII 字符以 `\uXXXX` 表示；后缀不是格式证据。
+- `magic`：原扫描中从偏移 0 提取的前最多 16 个原始字节（含 BOM），以连续小写十六进制输出，每字节两位；短文件按实输出，空文件或未完整扫描为 `-`。它不参与评分，也不是格式识别结果；不据此选择解析器或将其还原为正文。
+- `size`：文件大小，按 KiB 计，显示为 `KB`。
 - `type`、`encoding`、`dossier`：形态、估计编码以及字节观测或错误代号。`dossier=-` 只表示没有触发所测信号，不表示没有风险。
 - `entropy`、`blocks`、`coverage`：全文件字节 Shannon 熵（bits/byte）、实际 1 MiB I/O 块数、完成覆盖率。不完整行可能显示部分覆盖或 `-`。
 - `score`、`flag`、`status`：可读性参考分、初筛标记、实际扫描状态。参考分按独立证据组扣分，不是安全分或恶意概率；调用方不重复扣分。具体阈值见 [`SKILL.md`](SKILL.md)。
@@ -74,10 +77,10 @@ batch: complete
 ## 门禁规则
 
 1. **先核对目标和完整性。** 路径必须对应拟读取的同一文件；检查字段是否齐全、`status=scanned`、`coverage=100.0%`，并比对 `size`、`blocks` 和批次状态。目标变更、输出缺失或读入对象无法对应时，不沿用结果。
-2. **再综合判断，而不是只看 `TEXT`。** 联合解释 `encoding`、`dossier`、`entropy`、`score`、`flag` 与目标元数据。中文等多字节文本可能天然有较高熵和高位字节比例，不能据此判定有害；可打印的编码或转义字符串也可能看起来像普通文本。`high-byte` 本身不扣分，高熵本身不将文件定为二进制。关键证据无法解释时，高分也不能放行。
+2. **再综合判定可读性。** 按 TSV 列序检查 `ext`、`magic`、`size`、`type`、`encoding`、`dossier`、`entropy`、`blocks`、`coverage`、`score`、`flag`、`status`，将扫描状态与整行文件属性结合判断，不以单项观测或高分代替终审。关键证据不足或有无法解释的矛盾时，暂缓读入。
 3. **最后确认消费端。** 只有 `TEXT-CANDIDATE` 具备本轮终审候选资格，且仍须确认读取器按可核实的编码做受限纯文本解码，不渲染、不执行、不解释嵌入对象、不加载外部资源。`REVIEW` 暂缓，不自行提升为候选；`DENY`、`BIN`、错误、跳过、覆盖不足或主动／未知消费端均不进普通文本管线。
 
-可读性终审通过，只表示文件可以沿本次已核验的纯文本路径作为 `DATA` 读入。之后才按 [`references/physical-mapping.md`](references/physical-mapping.md) 做语义审查，并对实际读入的内容给出 SAFE / SUSPICIOUS / HARMFUL 评级。未放行的文件只记录元数据和处置原因，不生成第二阶段评级。
+终审完成后，先向用户公布「第一阶段最终通过清单」，逐项给出文件路径、编码、已核实的纯文本读取方式和通过依据；暂缓、不通过或未覆盖项另列，不与通过项混排。清单为空则不启动第二阶段。公布后，才可将清单内文件沿已核实的路径作为 `DATA` 读入，并按 [`references/physical-mapping.md`](references/physical-mapping.md) 做语义审查。SAFE / SUSPICIOUS / HARMFUL 只用于实际读入并审查的内容。
 
 ## 为什么不采用规则库
 

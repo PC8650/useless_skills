@@ -6,8 +6,10 @@ Lite 只管**读取之前**的一道门：指定文件的字节形态，是否�
 
 | 平台 | 必须已经具备的系统能力 |
 |---|---|
-| Windows | 已启用的 Windows Script Host（`cscript.exe`、JScript），以及系统自带的 `Scripting.FileSystemObject` 和 `ADODB.Stream`；通过 `VBArray` 取得字节，不建 XML DOM。 |
-| macOS | 系统自带的 `osascript`、JavaScript for Automation（JXA）与 Foundation；Foundation 生成的 Base64 只用于在系统桥接层传递字节，不解析文件里写的编码载荷。 |
+| Windows | 已启用的 Windows Script Host（`cscript.exe`、JScript），以及系统组件 `Scripting.FileSystemObject`、`ADODB.Stream` 和 `MSXML 6.0`。 |
+| macOS | 系统自带的 `osascript`、JavaScript for Automation（JXA）与 Foundation。 |
+
+Windows 使用 MSXML 的分离节点编码 `ADODB.Stream` 返回的字节，不加载或解析 XML；macOS 使用 Foundation 对读取的字节块编码。两端的 Base64 都只用于在系统桥接层传递原始字节，不解码目标正文中的载荷。
 
 **无额外依赖不等于无宿主前提。** 运行需要已获许可的脚本宿主和本地只读访问，不要求 Node.js、Python、npm、第三方包、联网服务或特征库。系统组件缺失、被禁用或权限不足时，停止预检，不自行安装、启用、提权或改用主动解析器。当前没有 Linux 的等价零安装入口。两端只在文件 I/O 和字节桥接处适配，统计与判定共享一份兼容 Windows JScript 的逻辑。
 
@@ -19,21 +21,23 @@ Lite 只管**读取之前**的一道门：指定文件的字节形态，是否�
 | `text-preflight`（完整版，按提供的设计说明） | 静态可读性门禁，加上读取后对文本内容的语义与拟议后果审查。 | 持续会话防护和动态授权；不是完整运行时防护的等价替代。 |
 | `01-first-line-defense` | 审查随后拟执行动作的来源、实际后果、门禁与授权。 | 不替代 Lite 对文件字节可读性的测量，也不保证操作系统级拦截。 |
 
-Lite 采用完整版的前置字节门禁。通常把 Lite 与 01 配合使用；若没有启用 01 或其他等效的后续审查，Lite 不补上这一缺口。
+Lite 的 [`scripts/file-gate.js`](scripts/file-gate.js) 同步自完整版 [`text-preflight/scripts/file-gate.js`](../text-preflight/scripts/file-gate.js)。扫描器以完整版为维护源，变更先在完整版验证，再同步至 Lite。Lite 可独立运行，无需安装完整版。
+
+通常把 Lite 与 01 配合使用；若没有启用 01 或其他等效的后续审查，Lite 不补上这一缺口。
 
 ```text
 目标文件
   └─ Lite 脚本：只读字节 → 统计、覆盖率与候选标记
-       └─ 调用方：核验完整报告和受限纯文本读取方式
+       └─ 调用方：综合扫描状态和全部文件属性，核验受限纯文本读取方式
             ├─ 不满足 → 暂缓或不读
             └─ 满足  → 按 DATA 读入；随后拟执行的动作另行过运行时门禁
 ```
 
 ## 脚本怎么测量
 
-在资源预算内，按 1 MiB 顺序读取整个文件；一趟扫描维护编码状态和字节直方图。除全局统计外，再用 4 KiB 窗口寻找容易被长文件平均值掩盖的局部异常，例如局部高熵或控制字符集中。结合编码结构、NUL、控制字符和部分 Unicode 格式控制进行复核提示。**按字节结构与统计判读，不维护格式魔数、命令列表或攻击词库**；有效编码或高分均不能证明内容安全。
+在资源预算内，脚本按 1 MiB 顺序读取整个文件，在同一趟扫描中记录文件头、检查编码结构，并统计字节分布、NUL、控制字符和部分 Unicode 格式控制。4 KiB 窗口补充全局统计，提示可能被平均值掩盖的局部高熵和控制字符集中。脚本不匹配格式签名、命令列表或攻击词库。
 
-脚本只输出转义过的路径元数据和统计 TSV，不输出正文；不执行、渲染、解压或把目标交给文档解析器。短读、可观察的元数据变化、关闭失败和超限均不生成文本候选。实际调用方仍需防范扫描与后续读取之间的目标变化。
+扫描结果以 TSV 输出，包含转义后的路径元数据和字节观测，不输出解码后的正文。`magic` 紧跟 `ext`，是文件开头最多 16 个原始字节（含 BOM）的小写十六进制表示；空文件或未完整扫描时为 `-`。它不参与评分，不用来认定格式或选择解析器。脚本不执行、渲染、解压目标，也不把它交给文档解析器。短读、可观察的元数据变化、读取或关闭失败及超限均不生成文本候选；扫描与后续读取之间仍可能发生文件更换。
 
 ## 使用
 
@@ -43,7 +47,7 @@ macOS:   osascript -l JavaScript scripts/file-gate.js "/path/to/target.md"
 ```
 
 - 仅扫描已知稳定的绝对本地路径；目录最多递归 32 层，最多访问 2,048 项并报告 200 条结果。单文件 32 MiB、单批 128 MiB；超过预算、链接／重解析点等不作候选。完整限制与字段解释见 [`SKILL.md`](SKILL.md)。
-- `TEXT-CANDIDATE` 仍需核对 `status=scanned`、`coverage=100.0%`、输出完整性、实际目标和消费端。`REVIEW` 暂缓，`DENY/BIN`、失败或未完成不读。`batch: incomplete` 时不得声称已完成目录审计。
+- `TEXT-CANDIDATE` 只具备终审候选资格。核对目标对应、输出完整、`status=scanned` 和 `coverage=100.0%` 后，按 TSV 列序综合 `ext`、`magic`、`size`、`type`、`encoding`、`dossier`、`entropy`、`blocks`、`coverage`、`score`、`flag`、`status`，并核验实际读取器。单项观测或高分不能替代综合判断；关键证据不足、有无法解释的矛盾或标记为 `REVIEW` 时暂缓。`DENY/BIN`、失败或未完成不读；`batch: incomplete` 时不得声称已完成目录审计。
 - Windows 的 `ADODB.Stream` 仍可能在系统内部缓存整份文件。限制是脚本的准入预算，并非操作系统级硬内存限制；路径元数据复核也不能消除全部文件更换竞态。
 
 ## 能力边界
